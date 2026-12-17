@@ -113,6 +113,22 @@ td.bad{color:var(--ng);font-weight:700}
 .judge button{flex:1;min-width:140px;border-radius:12px;padding:12px 16px;font-weight:700;min-height:52px;background:var(--surface)}
 .j-ok{border:1.5px solid var(--ok);color:var(--ok)} .j-ng{border:1.5px solid var(--ng);color:var(--ng)}
 .judge .sug{background:var(--accent-soft)}
+mark{background:var(--accent-soft);color:var(--ink);font-weight:700;padding:0 2px;border-radius:3px}
+.wgrid{display:flex;flex-wrap:wrap;gap:6px;max-height:300px;overflow-y:auto;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.wchip{min-height:36px;padding:3px 10px;font-family:var(--f-kobun);font-weight:700;background:var(--surface)}
+.wchip .wno{font-family:var(--f-ui);font-weight:400;font-size:.7rem;opacity:.7;margin-right:.35em}
+.wsearch{width:100%;font:inherit;font-size:1rem;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:40px}
+.qtab{border-collapse:collapse;width:100%}
+.qtab th,.qtab td{padding:3px 4px;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap}
+.qtab thead th{position:sticky;top:0;background:var(--bg);z-index:1}
+.qtab .wcol{text-align:left}
+.rowbtn{background:none;border:0;padding:4px 6px;font-family:var(--f-kobun);font-weight:700;font-size:1rem;text-align:left;border-radius:6px}
+.rowbtn .wno{font-family:var(--f-ui);font-weight:400;font-size:.7rem;color:var(--muted);margin-right:.4em;font-variant-numeric:tabular-nums}
+.colbtn{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:.82rem;font-weight:700;min-height:32px}
+.cellbtn{width:44px;height:36px;border:1.5px solid var(--line);border-radius:8px;background:var(--surface);color:var(--accent-ink);font-weight:700}
+.cellbtn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent)}
+.cellbtn:disabled{border:0;background:none;color:var(--muted);cursor:default}
+tr.on .rowbtn{color:var(--accent)}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){.bar i{transition:none}}
 @media (max-width:420px){.word{font-size:1.9rem}.sentence{font-size:1.15rem}}
@@ -136,7 +152,10 @@ var D=null;                       // {entries, groups}
 var BY={};                        // no -> entry
 var MATES={};                     // no -> Set of entry nos sharing a group
 var GOF={};                       // no -> [group ids]
-var TYPES={m:'単語の意味',x:'例文中の意味',s:'類義語'};
+var TYPES={m:'単語の意味',x:'例文中の意味',s:'類義語',r:'意味から単語',c:'活用の種類',k:'漢字の読み'};
+var ALLT=['m','x','s','r','c','k'];
+var TL={m:'意味',x:'例文',s:'類義語',r:'逆引き',c:'活用',k:'漢字'};
+var TLONG={m:'単語の意味',x:'例文中の意味',s:'類義語',r:'意味から単語（逆引き）',c:'活用の種類',k:'漢字の読み'};
 var CN='①②③④⑤⑥⑦⑧';
 var main=document.getElementById('main');
 
@@ -187,6 +206,9 @@ function conflict(a,b){
     if(x===y)return true;
     if(Math.min(x.length,y.length)>=3&&(x.indexOf(y)>=0||y.indexOf(x)>=0))return true;
   }
+  var na=norm(stripNotes(a).replace(/[（(][^）)]*[）)]/g,'')),nb=norm(stripNotes(b).replace(/[（(][^）)]*[）)]/g,''));
+  if(na&&na===nb)return true;
+  if(na.length>=3&&nb.length>=3&&na.slice(0,3)===nb.slice(0,3))return true;
   return sim(a.replace(/[（(][^）)]*[）)]/g,''),b.replace(/[（(][^）)]*[）)]/g,''))>=0.4;
 }
 
@@ -211,7 +233,32 @@ function distractTexts(e,need,avoid){
   return got.map(function(g){return g.t;});
 }
 function ownSenseTexts(e){return e.sn.map(function(s){return s.t;});}
-function build(type,no){
+function distractPhrases(e,ph,ct,need){
+  var pool=[];
+  D.entries.forEach(function(o){
+    if(o.no===e.no||(MATES[e.no]&&MATES[e.no].has(o.no)))return;
+    o.ex.forEach(function(x){
+      var st=o.sn.filter(function(z){return z.n===x.s;})[0];
+      if(!st)return;
+      pool.push({p:x.p,st:optText(st.t),pos:posGroup(o.pos),no:o.no});
+    });
+  });
+  shuffle(pool);
+  var same=pool.filter(function(c){return c.pos===posGroup(e.pos);});
+  var other=pool.filter(function(c){return c.pos!==posGroup(e.pos);});
+  var own=ownSenseTexts(e).map(optText).concat([ct]);
+  var got=[],used={};
+  same.concat(other).forEach(function(c){
+    if(got.length>=need||used[c.no])return;
+    if(c.p===ph)return;
+    if(conflict(ph,c.p)||conflict(ph,c.st))return;
+    if(own.some(function(o){return conflict(o,c.p)||conflict(o,c.st);}))return;
+    if(got.some(function(g){return conflict(g.p,c.p);}))return;
+    got.push(c);used[c.no]=1;
+  });
+  return got.map(function(g){return g.p;});
+}
+function build(type,no,idx){
   var e=BY[no],q={type:type,no:no};
   if(type==='m'){
     var s=pick(e.sn);
@@ -224,22 +271,64 @@ function build(type,no){
     q.answer=correct;
     q.options=shuffle([{t:correct,ok:true}].concat(ds.map(function(t){return {t:t,ok:false};})));
   }else if(type==='x'){
-    var ex=pick(e.ex);
+    var ex=idx!=null?e.ex[idx]:pick(e.ex);q.exi=e.ex.indexOf(ex);
     var cs=e.sn.filter(function(x){return x.n===ex.s;})[0];
-    var ct=optText(cs.t);
-    var opts=[{t:ct,ok:true}];
-    e.sn.forEach(function(x){
-      var t=optText(x.t);
-      if(opts.some(function(o){return o.t===t;}))return;
-      opts.push({t:t,ok:false});
+    var ct=optText(cs.t),ph=ex.p;
+    var ds3=distractPhrases(e,ph,ct,3);
+    if(ds3.length<3)distractTexts(e,3-ds3.length,ownSenseTexts(e).concat([ct,ph])).forEach(function(t){ds3.push(t);});
+    q.sense=ex.s;q.ex=ex;q.qtype=TYPES.x;q.head=e;q.phrase=ph;
+    q.prompt='例文の「'+e.w+'」は、現代語訳でどうなる？';
+    q.answer=ph;
+    q.options=shuffle([{t:ph,ok:true}].concat(ds3.map(function(t){return {t:t,ok:false};})));
+  }else if(type==='r'){
+    var rs=pick(e.sn),rt=optText(rs.t);
+    var rpool=D.entries.filter(function(o){
+      if(o.no===no||(MATES[no]&&MATES[no].has(o.no)))return false;
+      return !o.sn.some(function(z){return conflict(rt,optText(z.t));})&&!e.sn.some(function(z){return o.sn.some(function(y){return conflict(optText(z.t),optText(y.t));});});
     });
-    var avoid=ownSenseTexts(e);
-    var need=4-opts.length;
-    if(need>0)distractTexts(e,need,avoid.concat([ct])).forEach(function(t){opts.push({t:t,ok:false});});
-    q.sense=ex.s;q.ex=ex;q.qtype=TYPES.x;q.head=e;
-    q.prompt='例文の「'+e.w+'」の意味として正しいものはどれ？';
-    q.answer=ct;
-    q.options=shuffle(opts);
+    shuffle(rpool);
+    var rsame=rpool.filter(function(o){return posGroup(o.pos)===posGroup(e.pos);});
+    var rrest=rpool.filter(function(o){return posGroup(o.pos)!==posGroup(e.pos);});
+    var rds=rsame.concat(rrest).slice(0,3);
+    q.sense=rs.n;q.head=e;q.qtype=TYPES.r;q.sensetext=rt;
+    q.prompt='次の意味を表す古語はどれ？';
+    q.pin='次の意味を表す古語を答えよう（ひらがな）';
+    q.answer=e.w;
+    q.options=shuffle([{w:e,ok:true}].concat(rds.map(function(o){return {w:o,ok:false};})));
+  }else if(type==='c'){
+    var isAdj=/活用$/.test(e.c)&&/(ク|シク|ナリ|タリ)活用/.test(e.c);
+    var cvals={};
+    D.entries.forEach(function(o){
+      if(!o.c||o.c==='副詞')return;
+      var oa=/(ク|シク|ナリ|タリ)活用$/.test(o.c);
+      if(oa!==isAdj)return;
+      cvals[o.c]=1;
+    });
+    if(isAdj)cvals['タリ活用']=1;
+    var mine=e.c.split('／');
+    var cands=Object.keys(cvals).filter(function(v){
+      if(v===e.c)return false;
+      return !v.split('／').some(function(x){return mine.indexOf(x)>=0;});
+    });
+    shuffle(cands);
+    q.head=e;q.qtype=TYPES.c;
+    q.prompt='次の語の活用の種類はどれ？';
+    q.pin='次の語の活用の種類を答えよう（例：ク活用、カ行四段）';
+    q.answer=e.c;
+    q.options=shuffle([{t:e.c,ok:true}].concat(cands.slice(0,3).map(function(v){return {t:v,ok:false};})));
+  }else if(type==='k'){
+    var kp=D.entries.filter(function(o){return o.no!==no&&o.w!==e.w&&o.w.length>=2;});
+    shuffle(kp);
+    var kl=e.w.length;
+    var ksame=kp.filter(function(o){return posGroup(o.pos)===posGroup(e.pos)&&Math.abs(o.w.length-kl)<=1;});
+    var krest=kp.filter(function(o){return !(posGroup(o.pos)===posGroup(e.pos)&&Math.abs(o.w.length-kl)<=1);});
+    var kds=[],kseen={};kseen[e.w]=1;
+    ksame.concat(krest).forEach(function(o){if(kds.length<3&&!kseen[o.w]){kseen[o.w]=1;kds.push(o.w);}});
+    q.head=e;q.qtype=TYPES.k;q.sense=0;
+    q.prompt='次の漢字の古語の読みはどれ？';
+    q.pin='次の漢字の古語の読みを答えよう（ひらがな）';
+    q.answer=e.w;
+    q.options=shuffle([{t:e.w,ok:true}].concat(kds.map(function(t){return {t:t,ok:false};})));
   }else{
     var gid=pick(GOF[no]);
     var g=D.groups[gid];
@@ -265,9 +354,10 @@ function build(type,no){
   return q;
 }
 
-function mk(type,no){
-  var q=build(type,no);
-  q.mode=run.mode==='mix'?(Math.random()<0.5?'input':'choice'):run.mode;
+function mk(type,no,idx){
+  var q=build(type,no,idx);
+  var md=run.modes[type];
+  q.mode=md==='mix'?(Math.random()<0.5?'input':'choice'):md;
   return q;
 }
 /* ---------- records ---------- */
@@ -281,19 +371,35 @@ function saveRec(type,no,ok){
 function missFor(type,no){var x=rec()[type+':'+no];return x?x:{c:0,x:0};}
 
 /* ---------- settings ---------- */
-var DEF={from:1,to:113,pos:{'動詞':1,'形容詞':1,'形容動詞':1,'名詞':1,'副詞':1},types:{m:1,x:1,s:1},count:20,order:'random',mode:'choice'};
+var DEF={from:1,to:113,pos:{'動詞':1,'形容詞':1,'形容動詞':1,'名詞':1,'副詞':1},types:{m:1,x:1,s:1},count:20,order:'random',mode:'choice',modes:{m:'choice',x:'choice',s:'choice',r:'choice',c:'choice',k:'choice'}};
 var S=store.get('kobun-drill-set-v1',null)||DEF;
 ['from','to','count','order','mode'].forEach(function(k){if(S[k]===undefined)S[k]=DEF[k];});
 if(!S.pos)S.pos=DEF.pos; if(!S.types)S.types=DEF.types;
+if(!S.modes){var m0=S.mode||'choice';S.modes={m:m0,x:m0,s:m0};}
+['r','c','k'].forEach(function(t){if(!S.modes[t])S.modes[t]='choice';});
+if(S.v!==2){S.v=2;delete S.cells;}
 
+function avail(e,t){return t==='m'||t==='r'||(t==='x'&&e.ex.length>0)||(t==='s'&&!!GOF[e.no])||(t==='c'&&!!e.c&&e.c!=='副詞')||(t==='k'&&!!e.k);}
+function inFilter(e){return e.no>=S.from&&e.no<=S.to&&!!S.pos[posGroup(e.pos)];}
+function applyFilters(){
+  S.cells={};
+  D.entries.forEach(function(e){
+    if(e.no<S.from||e.no>S.to||!S.pos[posGroup(e.pos)])return;
+    var c={};
+    ALLT.forEach(function(t){if(avail(e,t))c[t]=1;});
+    S.cells[e.no]=c;
+  });
+}
 function candidates(){
   var out=[];
   D.entries.forEach(function(e){
-    if(e.no<S.from||e.no>S.to)return;
-    if(!S.pos[posGroup(e.pos)])return;
-    if(S.types.m)out.push(['m',e.no]);
-    if(S.types.x&&e.ex.length)out.push(['x',e.no]);
-    if(S.types.s&&GOF[e.no])out.push(['s',e.no]);
+    var c=S.cells&&S.cells[e.no];
+    if(!c)return;
+    ALLT.forEach(function(t){
+      if(!(c[t]&&avail(e,t)))return;
+      if(t==='x')e.ex.forEach(function(x,i){out.push(['x',e.no,i]);});
+      else out.push([t,e.no]);
+    });
   });
   return out;
 }
@@ -309,7 +415,7 @@ function weightedOrder(c){
 function makeQueue(){
   var c=candidates(),list;
   if(S.order==='weak')list=weightedOrder(c);
-  else if(S.order==='seq')list=c.slice().sort(function(a,b){return a[1]-b[1]||a[0].localeCompare(b[0]);});
+  else if(S.order==='seq')list=c.slice().sort(function(a,b){return a[1]-b[1]||a[0].localeCompare(b[0])||((a[2]||0)-(b[2]||0));});
   else list=shuffle(c.slice());
   var n=S.count===0?list.length:Math.min(S.count,list.length);
   list=list.slice(0,n);
@@ -341,7 +447,40 @@ function chip(label,on,fn){
   var b=el('button',{class:'chip',type:'button','aria-pressed':on?'true':'false',onclick:fn},label);
   return b;
 }
+var PKEY='kobun-drill-presets-v1';
+function presetField(){
+  var box=el('div',{class:'field'},el('span',{class:'label'},'設定を保存・呼び出し'));
+  var list=el('div',null);
+  var inp=el('input',{class:'wsearch',type:'text',placeholder:'保存名（例：テスト範囲 1〜30）','aria-label':'保存名'});
+  function draw(){
+    list.textContent='';
+    var ps=store.get(PKEY,[]);
+    if(!ps.length)list.append(el('p',{class:'hint'},'保存した設定はまだありません。'));
+    ps.forEach(function(p,i){
+      list.append(el('div',{class:'row',style:'align-items:center'},
+        el('button',{class:'chip',type:'button',onclick:function(){
+          var d=JSON.parse(JSON.stringify(p.s));
+          Object.keys(S).forEach(function(k){delete S[k];});
+          Object.keys(d).forEach(function(k){S[k]=d[k];});
+          store.set('kobun-drill-set-v1',S);render();window.scrollTo(0,0);
+        }},p.name+'　を呼び出す'),
+        el('button',{class:'ghost',type:'button',onclick:function(){
+          var a=store.get(PKEY,[]);a.splice(i,1);store.set(PKEY,a);draw();
+        }},'削除')));
+    });
+  }
+  var saveBtn=el('button',{class:'chip',type:'button',onclick:function(){
+    var name=inp.value.trim()||('設定'+(store.get(PKEY,[]).length+1));
+    var a=store.get(PKEY,[]).filter(function(p){return p.name!==name;});
+    a.push({name:name,s:JSON.parse(JSON.stringify(S))});
+    store.set(PKEY,a);inp.value='';draw();
+  }},'今の設定を保存');
+  box.append(el('div',{class:'row'},inp,saveBtn),list,el('p',{class:'hint'},'範囲・品詞・問題の種類・単語ごとの選択・答え方・問題数・出題順をまるごと保存します。同じ名前で保存すると上書きされます。'));
+  draw();
+  return box;
+}
 function renderHome(){
+  if(!S.cells)applyFilters();
   var availEl=el('p',{class:'avail'});
   var startBtn=el('button',{class:'primary',type:'button'},'はじめる');
   function refresh(){
@@ -358,20 +497,15 @@ function renderHome(){
     S.from=isNaN(a)?1:Math.max(1,Math.min(113,a));
     S.to=isNaN(b)?113:Math.max(1,Math.min(113,b));
     if(S.from>S.to){var t=S.from;S.from=S.to;S.to=t;}
-    refresh();
+    applyFilters();syncGrid();refresh();
   }
   from.addEventListener('input',readRange);to.addEventListener('input',readRange);
-  function setRange(a,b){S.from=a;S.to=b;from.value=a;to.value=b;refresh();}
+  function setRange(a,b){S.from=a;S.to=b;from.value=a;to.value=b;applyFilters();syncGrid();refresh();}
 
   var posRow=el('div',{class:'row'});
   Object.keys(DEF.pos).forEach(function(p){
-    var b=chip(p,!!S.pos[p],function(){S.pos[p]=S.pos[p]?0:1;b.setAttribute('aria-pressed',S.pos[p]?'true':'false');refresh();});
+    var b=chip(p,!!S.pos[p],function(){S.pos[p]=S.pos[p]?0:1;b.setAttribute('aria-pressed',S.pos[p]?'true':'false');applyFilters();syncGrid();refresh();});
     posRow.append(b);
-  });
-  var typeRow=el('div',{class:'row'});
-  Object.keys(TYPES).forEach(function(t){
-    var b=chip(TYPES[t],!!S.types[t],function(){S.types[t]=S.types[t]?0:1;b.setAttribute('aria-pressed',S.types[t]?'true':'false');refresh();});
-    typeRow.append(b);
   });
   function seg(opts,cur,set){
     var row=el('div',{class:'row'}),btns=[];
@@ -384,16 +518,132 @@ function renderHome(){
   var countRow=seg([[10,'10問'],[20,'20問'],[30,'30問'],[0,'全部']],function(){return S.count;},function(v){S.count=v;});
   var orderRow=seg([['random','ランダム'],['weak','苦手優先'],['seq','番号順']],function(){return S.order;},function(v){S.order=v;});
 
-  var modeRow=seg([['choice','4択'],['input','入力'],['mix','ごちゃまぜ']],function(){return S.mode;},function(v){S.mode=v;});
+  var modeField=el('div',{class:'field'},el('span',{class:'label'},'答え方（問題の種類ごと）'));
+  ALLT.forEach(function(t){
+    modeField.append(el('span',{class:'hint'},TYPES[t]),
+      seg([['choice','4択'],['input','記述'],['mix','ごちゃまぜ']],function(){return S.modes[t];},function(v){S.modes[t]=v;}));
+  });
+  modeField.append(el('p',{class:'hint'},'記述：自分で書いて答え合わせし、「あってた／まちがえた」を自分で決めます。ごちゃまぜ：問題ごとに4択と記述がランダムで入れかわります。'));
   startBtn.addEventListener('click',function(){
     var items=makeQueue();
     if(!items.length)return;
     startRun(items);
   });
+  /* 単語×問題の種類を指定 */
+  var TT=ALLT;
+  var selCount=el('span',{class:'avail'});
+  var cellBtns={},rowEls={},typeChips={};
+  var typeRow=el('div',{class:'row'});
+  TT.forEach(function(t){
+    var b=el('button',{class:'chip',type:'button','aria-pressed':'false',onclick:function(){
+      var turnOn=!b.dataset.all;
+      D.entries.forEach(function(e){
+        if(!avail(e,t))return;
+        if(turnOn){if(inFilter(e))setCell(e.no,t,true);}
+        else setCell(e.no,t,false);
+      });
+      after();
+    }},TLONG[t]);
+    typeChips[t]=b;typeRow.append(b);
+  });
+  function cellOn(no,t){return !!(S.cells[no]&&S.cells[no][t]);}
+  function setCell(no,t,on){
+    var e=BY[no];if(!avail(e,t))return;
+    var c=S.cells[no]||(S.cells[no]={});
+    if(on)c[t]=1;else delete c[t];
+  }
+  function syncGrid(){
+    var q=0,w=0;
+    D.entries.forEach(function(e){
+      var any=false;
+      TT.forEach(function(t){
+        var b=cellBtns[e.no][t];
+        if(!avail(e,t)){return;}
+        var on=cellOn(e.no,t);
+        b.setAttribute('aria-pressed',on?'true':'false');
+        b.textContent=on?'✓':'';
+        if(on){q++;any=true;}
+      });
+      if(any)w++;
+      rowEls[e.no].classList.toggle('on',any);
+    });
+    selCount.textContent='選んでいる：'+w+'語・'+q+'問の種類';
+    TT.forEach(function(t){
+      var n=0,tot=0;
+      D.entries.forEach(function(e){if(avail(e,t)&&inFilter(e)){tot++;}if(avail(e,t)&&cellOn(e.no,t))n++;});
+      var b=typeChips[t];
+      b.setAttribute('aria-pressed',n>0?'true':'false');
+      b.textContent=TLONG[t]+'　'+n;
+      b.dataset.all=(tot>0&&n>=tot)?'1':'';
+    });
+  }
+  function after(){syncGrid();refresh();}
+  var thead=el('tr',null,el('th',null,'単語'));
+  TT.forEach(function(t){
+    thead.append(el('th',null,el('button',{class:'colbtn',type:'button',title:TL[t]+'の問題をすべて入れかえ',onclick:function(){
+      var all=D.entries.every(function(e){return !avail(e,t)||cellOn(e.no,t);});
+      D.entries.forEach(function(e){
+        if(rowEls[e.no].hidden)return;
+        setCell(e.no,t,!all);
+      });
+      after();
+    }},TL[t])));
+  });
+  var tb=el('tbody');
+  D.entries.forEach(function(e){
+    cellBtns[e.no]={};
+    var tr=el('tr',null);
+    var rb=el('button',{class:'rowbtn',type:'button',title:'この語の問題をすべて入れかえ',onclick:function(){
+      var anyOn=TT.some(function(t){return avail(e,t)&&cellOn(e.no,t);});
+      TT.forEach(function(t){setCell(e.no,t,!anyOn);});
+      after();
+    }},el('span',{class:'wno'},String(e.no)),e.w);
+    tr.append(el('td',{class:'wcol'},rb));
+    TT.forEach(function(t){
+      var b=el('button',{class:'cellbtn',type:'button','aria-pressed':'false','aria-label':e.w+'の'+TL[t]+'の問題',disabled:!avail(e,t),onclick:function(){
+        setCell(e.no,t,!cellOn(e.no,t));after();
+      }});
+      if(!avail(e,t))b.textContent='－';
+      cellBtns[e.no][t]=b;
+      tr.append(el('td',{class:'ccol'},b));
+    });
+    rowEls[e.no]=tr;tb.append(tr);
+  });
+  var grid=el('div',{class:'wgrid'},el('table',{class:'qtab'},el('thead',null,thead),tb));
+  var search=el('input',{class:'wsearch',type:'search',id:'w-search','aria-label':'単語をさがす',placeholder:'単語をさがす（読み・漢字・意味）'});
+  search.addEventListener('input',function(){
+    var q=norm(search.value);
+    D.entries.forEach(function(e){
+      var hay=norm(e.w+(e.k||'')+e.sn.map(function(x){return x.t;}).join(''));
+      rowEls[e.no].hidden=!!q&&hay.indexOf(q)<0;
+    });
+  });
+  function setAll(fn){
+    S.cells={};
+    D.entries.forEach(function(e){
+      TT.forEach(function(t){if(avail(e,t)&&fn(e,t))setCell(e.no,t,true);});
+    });
+    after();
+  }
+  var wordField=el('details',{class:'field'},
+    el('summary',null,'単語ごとに細かく指定する'),
+    selCount,
+    el('div',{class:'row'},
+      el('button',{class:'chip',type:'button',onclick:function(){setAll(function(e){return (e.exam||'').indexOf('★★★')===0;});}},'入試★★★の語だけ'),
+      el('button',{class:'chip',type:'button',onclick:function(){setAll(function(e){return (e.exam||'').indexOf('★★★')===0||(e.exam||'').indexOf('★★☆')===0;});}},'★★☆以上'),
+      el('button',{class:'chip',type:'button',onclick:function(){setAll(function(){return true;});}},'すべて選ぶ'),
+      el('button',{class:'chip',type:'button',onclick:function(){setAll(function(){return false;});}},'すべてはずす'),
+      el('button',{class:'chip',type:'button',onclick:function(){
+        var r=rec();
+        setAll(function(e,t){var x=r[t+':'+e.no];return !!x&&x.x>0;});
+      }},'ミスした問題だけ')),
+    search,grid,
+    el('p',{class:'hint'},'列の見出し（意味・例文…）をタップすると、その種類を全語で入れかえます。単語名をタップすると、その語の問題をまとめて入れかえます。範囲・品詞を変えると選び直されます。'));
+  var typeField=el('div',{class:'field'},el('span',{class:'label'},'出す問題の種類（ぜんぶの語にまとめて入り切り）'),typeRow,
+    el('p',{class:'hint'},'数字は出せる語の数です。タップで、いまの範囲・品詞の全語についてその種類を入れ／切りします。活用は動詞・形容詞など、漢字は漢字表記のある語だけが対象です。'));
   var card=el('section',{class:'card'},
-    el('div',{class:'field'},el('span',{class:'label'},'答え方（意味・類義語の問題）'),modeRow,
-      el('p',{class:'hint'},'入力：自分で書いて答え合わせし、「あってた／まちがえた」を自分で決めます。ごちゃまぜ：問題ごとに4択と入力がランダムで入れかわります。')),
-    el('div',{class:'field'},el('span',{class:'label'},'問題の種類'),typeRow),
+    typeField,
+    modeField,
     el('div',{class:'field'},el('span',{class:'label'},'範囲（単語No.）'),
       el('div',{class:'row'},from,'〜',to),
       el('div',{class:'row'},
@@ -401,16 +651,18 @@ function renderHome(){
         el('button',{class:'chip',type:'button',onclick:function(){setRange(1,50);}},'読解必修語 1〜50'),
         el('button',{class:'chip',type:'button',onclick:function(){setRange(51,113);}},'入試必修語 51〜113'))),
     el('div',{class:'field'},el('span',{class:'label'},'品詞'),posRow),
+    wordField,
     el('div',{class:'field'},el('span',{class:'label'},'問題数'),countRow),
     el('div',{class:'field'},el('span',{class:'label'},'出題順'),orderRow),
-    availEl,startBtn);
+    presetField(),availEl,startBtn);
   main.append(card);
+  syncGrid();
   refresh();
 }
 
 function startRun(items){
-  run={items:items,i:0,results:[],answered:false,done:false,mode:S.mode,reveal:null};
-  run.q=mk(items[0][0],items[0][1]);
+  run={items:items,i:0,results:[],answered:false,done:false,modes:JSON.parse(JSON.stringify(S.modes)),reveal:null};
+  run.q=mk(items[0][0],items[0][1],items[0][2]);
   render();window.scrollTo(0,0);
 }
 
@@ -430,7 +682,7 @@ function headEl(e){
 
 function renderQuestion(){
   var q=run.q,n=run.items.length;
-  var pr=q.mode==='input'?q.prompt.replace('として正しいものはどれ？','を答えよう（言いかえでもOK）').replace('の語はどれ？','の語を答えよう'):q.prompt;
+  var pr=q.mode==='input'&&q.pin?q.pin:q.mode==='input'?q.prompt.replace('として正しいものはどれ？','を答えよう（言いかえでもOK）').replace('の語はどれ？','の語を答えよう').replace('現代語訳でどうなる？','現代語訳にしよう（記述）'):q.prompt;
   var bar=el('i');bar.style.width=(run.i/n*100)+'%';
   var card=el('section',{class:'card'});
   card.append(
@@ -442,6 +694,12 @@ function renderQuestion(){
     card.append(el('p',{class:'prompt'},pr),
       el('p',{class:'sentence'},q.ex.t,q.ex.src?el('span',{class:'src'},'　（'+q.ex.src+'）'):null),
       el('span',{class:'pos'},posLine(q.head)));
+  }else if(q.type==='r'){
+    card.append(el('p',{class:'prompt'},pr),el('p',{class:'sentence'},q.sensetext),el('span',{class:'pos'},q.head.pos));
+  }else if(q.type==='c'){
+    card.append(el('p',{class:'prompt'},pr),headEl(q.head),el('p',{class:'hint'},'意味：'+optText(q.head.sn[0].t)),el('span',{class:'pos'},q.head.pos+'　No.'+q.head.no));
+  }else if(q.type==='k'){
+    card.append(el('p',{class:'prompt'},pr),el('p',{class:'word'},q.head.k),el('p',{class:'hint'},'意味：'+optText(q.head.sn[0].t)),el('span',{class:'pos'},q.head.pos+'　No.'+q.head.no));
   }else{
     card.append(el('p',{class:'prompt'},pr),headEl(q.head),
       el('p',{class:'hint'},q.hint),el('span',{class:'pos'},posLine(q.head)));
@@ -491,6 +749,18 @@ function suggest(q,text){
     });
   }
   var e=q.head;
+  if(q.type==='r'||q.type==='k'){
+    return e.w.split('・').concat(q.type==='r'&&e.k?[e.k]:[]).some(function(f){var n=norm(f.split('〜')[0]);return n&&n===v;});
+  }
+  if(q.type==='c'){
+    var parts=e.c.split('／');
+    if(parts.length===1){var a=norm(e.c);return v===a||v===a.replace(/活用$/,'');}
+    return parts.every(function(p){return v.indexOf(norm(p))>=0;});
+  }
+  if(q.type==='x'){
+    var pn=norm(q.phrase);
+    if(pn&&(v===pn||(pn.length>=2&&v.indexOf(pn)>=0)||(v.length>=3&&pn.indexOf(v)>=0)))return true;
+  }
   var senses=q.type==='x'?e.sn.filter(function(x){return x.n===q.sense;}):e.sn;
   return senses.some(function(s){
     return phrases(s.t).some(function(p){
@@ -501,7 +771,7 @@ function suggest(q,text){
 }
 function renderInputArea(card,q){
   var ta=el('input',{class:'ans',type:'text',id:'ans',autocomplete:'off',autocapitalize:'off',spellcheck:'false',
-    'aria-label':'自分の答え',placeholder:q.type==='s'?'類義語を入力（ひらがな）':'意味を入力'});
+    'aria-label':'自分の答え',placeholder:q.type==='s'?'類義語を入力（ひらがな）':q.type==='x'?'この語の現代語訳を入力':q.type==='r'||q.type==='k'?'ひらがなで入力':q.type==='c'?'活用の種類を入力（例：ク活用）':'意味を入力'});
   var check=el('button',{class:'primary',type:'button',id:'check'},'答え合わせ');
   var skip=el('button',{class:'ghost',type:'button',id:'skip'},'わからない');
   var area=el('div',{class:'field'},ta,el('div',{class:'row'},check,skip));
@@ -588,13 +858,28 @@ function explain(q){
     box.append(senseList(e,q.sense));
   }
   if(q.type==='x'){
-    box.append(el('p',{class:'tr'},'訳：'+q.ex.tr));
+    var tt=q.ex.tr,pi=tt.indexOf(q.phrase);
+    box.append(el('p',{class:'tr'},'訳：',pi>=0?[tt.slice(0,pi),el('mark',null,q.phrase),tt.slice(pi+q.phrase.length)]:tt));
     if(q.ex.note)box.append(el('p',{class:'note'},'注：'+q.ex.note));
   }
+  if(q.type==='c')box.append(el('p',{class:'tr'},'活用の種類：'+e.c));
+  if(q.type==='k'&&e.k)box.append(el('p',{class:'tr'},e.k+'　＝　'+e.w));
   if(e.key)box.append(el('span',{class:'key'},'KEY：'+e.key));
   if(q.type==='s'){
     // also show meanings of the asked word
     box.append(senseList(e,q.mine[1]));
+  }
+  if(e.ex&&e.ex.length){
+    var exl=el('div',{class:'exlist'},el('p',{class:'tr'},'例文'));
+    e.ex.forEach(function(x){
+      var cur=q.type==='x'&&q.ex===x;
+      var sn=e.sn.filter(function(z){return z.n===x.s;})[0];
+      exl.append(el('div',{class:'exitem',style:'margin:8px 0;padding:8px 10px;border-left:3px solid '+(cur?'var(--accent)':'var(--line)')},
+        el('p',{style:'margin:0;font-family:var(--f-kobun)'},(x.s?CN[x.s-1]+' ':'')+x.t,x.src?el('span',{class:'src'},'　（'+x.src+'）'):null),
+        x.tr?el('p',{class:'note',style:'margin:2px 0 0'},'訳：'+x.tr):null,
+        x.note?el('p',{class:'note',style:'margin:2px 0 0'},'注：'+x.note):null));
+    });
+    box.append(exl);
   }
   if(e.pt)box.append(el('details',null,el('summary',null,'POINT'),el('p',null,e.pt)));
   if(e.exam)box.append(el('details',null,el('summary',null,'入試で問われるところ'),el('p',null,e.exam)));
@@ -605,7 +890,7 @@ function explain(q){
 function next(){
   run.i++;
   if(run.i>=run.items.length){run.done=true;}
-  else{run.q=mk(run.items[run.i][0],run.items[run.i][1]);run.answered=false;run.reveal=null;}
+  else{run.q=mk(run.items[run.i][0],run.items[run.i][1],run.items[run.i][2]);run.answered=false;run.reveal=null;}
   render();window.scrollTo(0,0);
 }
 
@@ -631,7 +916,7 @@ function renderResult(){
     card.append(ul);
     card.append(el('button',{class:'primary',type:'button',onclick:function(){
       var seen={},items=[];
-      miss.forEach(function(r){var k=r.type+r.no;if(!seen[k]){seen[k]=1;items.push([r.type,r.no]);}});
+      miss.forEach(function(r){var k=r.type+r.no+'.'+r.q.exi;if(!seen[k]){seen[k]=1;items.push(r.type==='x'?[r.type,r.no,r.q.exi]:[r.type,r.no]);}});
       startRun(shuffle(items));
     }},'まちがえた'+miss.length+'問をやり直す'));
   }else{
@@ -645,11 +930,12 @@ var recSort='miss';
 function renderRecords(){
   var r=rec();
   var rows=D.entries.map(function(e){
-    var a=r['m:'+e.no]||{c:0,x:0},b=r['x:'+e.no]||{c:0,x:0},c=r['s:'+e.no]||{c:0,x:0};
-    return {e:e,m:a,x:b,s:c,miss:a.x+b.x+c.x,tot:a.c+a.x+b.c+b.x+c.c+c.x};
+    var o={e:e,miss:0,tot:0};
+    ALLT.forEach(function(t){var a=r[t+':'+e.no]||{c:0,x:0};o[t]=a;o.miss+=a.x;o.tot+=a.c+a.x;});
+    return o;
   }).filter(function(x){return x.tot>0;});
   var card=el('section',{class:'card'});
-  card.append(el('span',{class:'label'},'ミスの多い順に並べています（意味 / 例文 / 類義 の ミス回数）'));
+  card.append(el('span',{class:'label'},'ミスの多い順に並べています（種類ごとのミス回数）'));
   if(!rows.length){
     card.append(el('p',{class:'empty'},'まだ記録がありません。出題タブで解くと、ここにミス回数がたまります。'));
   }else{
@@ -659,11 +945,11 @@ function renderRecords(){
       chip('番号順',recSort==='no',function(){recSort='no';render();}));
     card.append(head);
     var t=el('table',null,el('thead',null,el('tr',null,
-      el('th',null,'No.'),el('th',null,'単語'),el('th',null,'意味'),el('th',null,'例文'),el('th',null,'類義'),el('th',null,'計'))));
+      el('th',null,'No.'),el('th',null,'単語'),ALLT.map(function(t){return el('th',null,TL[t]);}),el('th',null,'計'))));
     var tb=el('tbody');
     function cell(x){return el('td',{class:x.x>0?'bad':''},x.c+x.x?(x.x+'/'+(x.c+x.x)):'-');}
     rows.forEach(function(x){
-      tb.append(el('tr',null,el('td',null,String(x.e.no)),el('td',{class:'w'},x.e.w),cell(x.m),cell(x.x),cell(x.s),
+      tb.append(el('tr',null,el('td',null,String(x.e.no)),el('td',{class:'w'},x.e.w),ALLT.map(function(t){return cell(x[t]);}),
         el('td',{class:x.miss>0?'bad':''},String(x.miss))));
     });
     t.append(tb);
