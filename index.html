@@ -38,7 +38,7 @@ h1{font-family:var(--f-kobun);font-size:1.6rem;margin:0;letter-spacing:.08em;fon
 .field{display:flex;flex-direction:column;gap:8px}
 .label{font-size:.8rem;font-weight:700;color:var(--muted);letter-spacing:.06em}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 14px;font-weight:500;min-height:40px}
+.chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:8px 16px;font-weight:500;min-height:48px}
 .chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .num{width:84px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;font-variant-numeric:tabular-nums;min-height:40px}
 .primary{background:var(--accent);color:var(--accent-ink);border:0;border-radius:12px;padding:14px 20px;font-weight:700;font-size:1.05rem;min-height:52px}
@@ -125,11 +125,16 @@ mark{background:var(--accent-soft);color:var(--ink);font-weight:700;padding:0 2p
 .rowbtn{background:none;border:0;padding:4px 6px;font-family:var(--f-kobun);font-weight:700;font-size:1rem;text-align:left;border-radius:6px}
 .rowbtn .wno{font-family:var(--f-ui);font-weight:400;font-size:.7rem;color:var(--muted);margin-right:.4em;font-variant-numeric:tabular-nums}
 .colbtn{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:.82rem;font-weight:700;min-height:32px}
-.cellbtn{width:44px;height:36px;border:1.5px solid var(--line);border-radius:8px;background:var(--surface);color:var(--accent-ink);font-weight:700}
+.cellbtn{width:48px;height:44px;border:1.5px solid var(--line);border-radius:8px;background:var(--surface);color:var(--accent-ink);font-weight:700}
 .cellbtn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent)}
 .cellbtn:disabled{border:0;background:none;color:var(--muted);cursor:default}
 tr.on .rowbtn{color:var(--accent)}
 [hidden]{display:none!important}
+#next{position:sticky;bottom:12px;z-index:5;box-shadow:0 6px 20px rgba(0,0,0,.18)}
+.startbox{display:flex;flex-direction:column;gap:10px}
+.startbox .primary{font-size:1.2rem;min-height:60px}
+details.settings>summary{font-weight:700;font-size:1rem;padding:6px 0}
+details.settings{display:flex;flex-direction:column;gap:18px}
 @media (prefers-reduced-motion:reduce){.bar i{transition:none}}
 @media (max-width:420px){.word{font-size:1.9rem}.sentence{font-size:1.15rem}}
 </style>
@@ -356,6 +361,8 @@ function build(type,no,idx){
 
 function mk(type,no,idx){
   var q=build(type,no,idx);
+  q.key=type+':'+no+(type==='x'?'.'+q.exi:'');
+  q.retry=!!(run&&run.retry&&run.retry[q.key]);
   var md=run.modes[type];
   q.mode=md==='mix'?(Math.random()<0.5?'input':'choice'):md;
   return q;
@@ -403,10 +410,28 @@ function candidates(){
   });
   return out;
 }
+var MKEY='kobun-drill-mastery-v1';
+function getM(){return store.get(MKEY,{});}
+function setMastery(key,ok){
+  var M=getM(),m=M[key]||{lv:0,n:0};
+  m.n++;m.lv=ok?Math.min(5,m.lv+1):Math.max(0,m.lv-2);
+  M[key]=m;store.set(MKEY,M);
+}
+function record(q,ok){
+  if(!q.retry)saveRec(q.type,q.no,ok);
+  setMastery(q.key,ok);
+  run.results.push({type:q.type,no:q.no,ok:ok,q:q,retry:!!q.retry});
+  if(!ok&&run.learn){
+    run.retry[q.key]=1;
+    var it=q.type==='x'?[q.type,q.no,q.exi]:[q.type,q.no];
+    run.items.splice(Math.min(run.i+4,run.items.length),0,it);
+  }
+}
 function weightedOrder(c){
+  var MM=getM();
   var keyed=c.map(function(it){
-    var m=missFor(it[0],it[1]);
-    var w=1+3*Math.max(0,m.x-0.5*m.c);
+    var mm=MM[it[0]+':'+it[1]+(it[0]==='x'?'.'+it[2]:'')];
+    var w=1+1.2*(5-(mm?mm.lv:0));
     return {it:it,k:Math.pow(Math.random(),1/w)};
   });
   keyed.sort(function(a,b){return b.k-a.k;});
@@ -641,7 +666,7 @@ function renderHome(){
     el('p',{class:'hint'},'列の見出し（意味・例文…）をタップすると、その種類を全語で入れかえます。単語名をタップすると、その語の問題をまとめて入れかえます。範囲・品詞を変えると選び直されます。'));
   var typeField=el('div',{class:'field'},el('span',{class:'label'},'出す問題の種類（ぜんぶの語にまとめて入り切り）'),typeRow,
     el('p',{class:'hint'},'数字は出せる語の数です。タップで、いまの範囲・品詞の全語についてその種類を入れ／切りします。活用は動詞・形容詞など、漢字は漢字表記のある語だけが対象です。'));
-  var card=el('section',{class:'card'},
+  var settingsBox=el('details',{class:'settings'},el('summary',null,'設定を変える'),
     typeField,
     modeField,
     el('div',{class:'field'},el('span',{class:'label'},'範囲（単語No.）'),
@@ -652,16 +677,23 @@ function renderHome(){
         el('button',{class:'chip',type:'button',onclick:function(){setRange(51,113);}},'入試必修語 51〜113'))),
     el('div',{class:'field'},el('span',{class:'label'},'品詞'),posRow),
     wordField,
+    el('div',{class:'field'},el('span',{class:'label'},'覚えるモード'),
+      (function(){var b=chip('覚えるまでくり返す',!!S.learn,function(){S.learn=!S.learn;b.setAttribute('aria-pressed',S.learn?'true':'false');refresh();});return el('div',{class:'row'},b);})(),
+      el('p',{class:'hint'},'まちがえた問題を数問後にもう一度出し、正解するまでくり返します。そのぶん問題数は増えます。')),
+    presetField());
+  var card=el('section',{class:'card'},
+    el('div',{class:'startbox'},availEl,startBtn,
+      el('p',{class:'hint'},'前回の設定のまま、すぐ始められます。')),
     el('div',{class:'field'},el('span',{class:'label'},'問題数'),countRow),
     el('div',{class:'field'},el('span',{class:'label'},'出題順'),orderRow),
-    presetField(),availEl,startBtn);
+    settingsBox);
   main.append(card);
   syncGrid();
   refresh();
 }
 
 function startRun(items){
-  run={items:items,i:0,results:[],answered:false,done:false,modes:JSON.parse(JSON.stringify(S.modes)),reveal:null};
+  run={items:items,i:0,results:[],answered:false,done:false,modes:JSON.parse(JSON.stringify(S.modes)),reveal:null,learn:!!S.learn,retry:{}};
   run.q=mk(items[0][0],items[0][1],items[0][2]);
   render();window.scrollTo(0,0);
 }
@@ -725,8 +757,7 @@ function answer(i){
   if(run.answered)return;
   run.answered=true;run.lastPick=i;
   var q=run.q,ok=!!q.options[i].ok;
-  saveRec(q.type,q.no,ok);
-  run.results.push({type:q.type,no:q.no,ok:ok,q:q});
+  record(q,ok);
   showFeedback(i);
 }
 
@@ -784,8 +815,7 @@ function renderInputArea(card,q){
   });
   skip.addEventListener('click',function(){
     run.reveal={text:'',skipped:true,done:true,sug:false};
-    saveRec(q.type,q.no,false);
-    run.results.push({type:q.type,no:q.no,ok:false,q:q});
+    record(q,false);
     lock();showReveal();
   });
   ta.addEventListener('keydown',function(ev){
@@ -811,8 +841,7 @@ function showReveal(){
     nb.addEventListener('click',next);fb.append(nb);
   }else{
     function decide(ok){
-      saveRec(q.type,q.no,ok);
-      run.results.push({type:q.type,no:q.no,ok:ok,q:q});
+      record(q,ok);
       r.done=true;next();
     }
     var okb=el('button',{class:'j-ok'+(r.sug?' sug':''),type:'button',onclick:function(){decide(true);}},'✓ あってた');
@@ -895,8 +924,10 @@ function next(){
 }
 
 function renderResult(){
-  var total=run.results.length,right=run.results.filter(function(r){return r.ok;}).length;
-  var miss=run.results.filter(function(r){return !r.ok;});
+  var fr=run.results.filter(function(r){return !r.retry;});
+  var total=fr.length,right=fr.filter(function(r){return r.ok;}).length;
+  var miss=fr.filter(function(r){return !r.ok;});
+  var nre=run.results.length-fr.length;
   var card=el('section',{class:'card'});
   card.append(el('span',{class:'label'},'結果'),
     el('p',{class:'score'},String(right),el('small',null,' / '+total+' 問正解（'+Math.round(right/total*100)+'%）')));
@@ -943,6 +974,17 @@ function renderRecords(){
     var head=el('div',{class:'row'},
       chip('ミスの多い順',recSort==='miss',function(){recSort='miss';render();}),
       chip('番号順',recSort==='no',function(){recSort='no';render();}));
+    var MM=getM(),sm=[];
+    ALLT.forEach(function(t){
+      var tot=0,got=0;
+      D.entries.forEach(function(e){
+        if(!avail(e,t))return;
+        var ks=t==='x'?e.ex.map(function(x,i){return 'x:'+e.no+'.'+i;}):[t+':'+e.no];
+        ks.forEach(function(k){tot++;if(MM[k]&&MM[k].lv>=3)got++;});
+      });
+      sm.push(TL[t]+' '+got+'/'+tot);
+    });
+    card.append(el('p',{class:'note'},'暗記度（連続で正解してLv3以上＝覚えた）：'+sm.join('　')));
     card.append(head);
     var t=el('table',null,el('thead',null,el('tr',null,
       el('th',null,'No.'),el('th',null,'単語'),ALLT.map(function(t){return el('th',null,TL[t]);}),el('th',null,'計'))));
@@ -959,7 +1001,7 @@ function renderRecords(){
     var rb=el('button',{class:'ghost',type:'button'},'記録を消す');
     rb.addEventListener('click',function(){
       if(!armed){armed=true;rb.textContent='本当に消す（もう一度押す）';return;}
-      store.set('kobun-drill-rec-v1',{});render();
+      store.set('kobun-drill-rec-v1',{});store.set(MKEY,{});render();
     });
     card.append(rb);
   }
